@@ -25,6 +25,8 @@ from pathlib import Path
 from datetime import datetime
 import dbus
 import json
+import logging
+from systemd.journal import JournalHandler
 
 gi.require_version('Gtk', '3.0')
 gi.require_version('AppIndicator3', '0.1')
@@ -33,9 +35,20 @@ from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import AppIndicator3, Gdk, Gio, GLib, Gtk
 from gi.repository.GdkPixbuf import InterpType, Pixbuf
 
-def log(msg):
-    now = datetime.now()
-    print("{}: {}".format(now.strftime("%Y-%m-%d-%H:%M:%S"), msg))
+def mklogger():
+    log = logging.getLogger('deskflow-applet')
+    if sys.stdout.isatty():
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter('%(asctime)s: %(message)s'))
+        log.addHandler(handler)
+        log.setLevel(logging.DEBUG)
+    else:
+        log.addHandler(JournalHandler(SYSLOG_IDENTIFIER='deskflow-applet'))
+        log.setLevel(logging.INFO)
+    return log
+
+global lg
+lg = mklogger()
 
 class ExecutionError(Exception):
     pass
@@ -60,15 +73,15 @@ class ScreensaverStatus():
         return self._is_active
 
     def _active_changed(self, is_active):
-        log(f"org.kde.screensaver ActiveChanged -> {is_active}")
+        lg.info(f"org.kde.screensaver ActiveChanged -> {is_active}")
         self._is_active = is_active
         if is_active:
             if self.lock_handler:
-                log("calling lock_handler")
+                lg.debug("calling lock_handler")
                 self.lock_handler()
         else:
             if self.unlock_handler:
-                log("calling unlock_handler")
+                lg.debug("calling unlock_handler")
                 self.unlock_handler()
 
     def unlock_callback(self, handler):
@@ -89,11 +102,11 @@ class ScreensaverInhibit:
                                          '/org/freedesktop/ScreenSaver')
         self.iface = dbus.Interface(self.proxy, 'org.freedesktop.ScreenSaver')
         self.cookie = self.iface.Inhibit('work-inhibitor', "session-inhibit")
-        log("Inhibiting screensaver (pid: {}, cookie {})".format(
+        lg.info("Inhibiting screensaver (pid: {}, cookie {})".format(
             os.getpid(), self.cookie))
     def __del__(self):
         if self.cookie is not None:
-            log("UnInhibiting screensaver (pid: {}, cookie {})".format(
+            lg.info("UnInhibiting screensaver (pid: {}, cookie {})".format(
                 os.getpid(), self.cookie))
             self.iface.UnInhibit(self.cookie)
 
@@ -136,8 +149,8 @@ class DeskFlow:
         self.current_icon = self.INACTIVE
         self.p = None
         self.settings = Settings(self.SETTINGS_FILE, self.SETTINGS_DEFAULTS)
-        log("deskflow(mode={})".format(server_mode))
-        log("deskflow.settings = {}".format(self.settings.values()))
+        lg.info("deskflow(mode={})".format(server_mode))
+        lg.info("deskflow.settings = {}".format(self.settings.values()))
         if server_mode is not None:
             self.settings.mode = server_mode
         else:
@@ -156,7 +169,7 @@ class DeskFlow:
         cmd = self.settings.remote_unlock_command
         if cmd is None:
             return
-        log(f"unlocking remote because of local screen unlock: {cmd}")
+        lg.info(f"unlocking remote because of local screen unlock: {cmd}")
         self.p = subprocess.Popen([cmd],
             stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
@@ -165,12 +178,12 @@ class DeskFlow:
         if not self.running():
             self.log_file.parent.mkdir(parents=True, exist_ok=True)
             self.log_file.unlink(missing_ok=True)
-            log("launching deskflow ({} mode) ...".format(self.settings.mode))
+            lg.info("launching deskflow ({} mode) ...".format(self.settings.mode))
             pname = '/usr/bin/deskflow-core'
-            log("checking for other deskflow instances")
+            lg.info("checking for other deskflow instances")
             self.kill_others(pname)
             if self.server_mode:
-                log("starting new deskflow-server")
+                lg.info("starting new deskflow-server")
                 self.p = subprocess.Popen(
                         [
                             pname, 'server', '-s', str(Path.home() / '.config' /
@@ -180,9 +193,9 @@ class DeskFlow:
                          ],
                         stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL)
-                log(f"started new deskflow-server: {self.p.pid}")
+                lg.info(f"started new deskflow-server: {self.p.pid}")
             else:
-                log("starting new deskflow-client")
+                lg.info("starting new deskflow-client")
                 self.p = subprocess.Popen(
                         [
                             pname, 'client', '-s', str(Path.home() / '.config' /
@@ -190,19 +203,19 @@ class DeskFlow:
                         ],
                         stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL)
-                log(f"started new deskflow-client: {self.p.pid}")
+                lg.info(f"started new deskflow-client: {self.p.pid}")
             if not self.p:
                 raise ExecutionError('Failed to start deskflow')
 
     def kill_others(self, others):
          for line in os.popen("ps ax | grep " + others + " | grep -v grep"):
             pid = line.split()[0]
-            log("killing other {} ({})".format(others, pid))
+            lg.info("killing other {} ({})".format(others, pid))
             os.kill(int(pid), signal.SIGKILL)
 
     def stop(self):
         if self.running():
-            log("stopping deskflow...")
+            lg.info("stopping deskflow...")
             self.p.terminate()
             try:
                 self.p.wait(timeout=0.5)
@@ -221,7 +234,7 @@ class DeskFlow:
         if current_icon is None:
             current_icon = self.current_icon
         msg = ", {}".format(("inactive", "active", "idle")[current_icon])
-        log(f"deskflow alive: {r}{pid}{msg}")
+        lg.debug(f"deskflow alive: {r}{pid}{msg}")
         return r
 
     def has_connection(self):
@@ -348,37 +361,37 @@ class DeskflowApplet(Gtk.Application):
         self.deskflow.stop()
 
     def handle_sleep_signal(self, *args, **kwargs):
-        log(f"Received signal: {args}, {kwargs}")
+        lg.info(f"Received signal: {args}, {kwargs}")
         if len(args) > 0 and args[0]:
             if self.follow_screensaver:
-                log("follow_screensaver: stopping deskflow on sleep")
+                lg.info("follow_screensaver: stopping deskflow on sleep")
                 self.stop()
             else:
                 self.delay_handler(None, 15)
 
     def on_lock_screen(self):
         if self.follow_screensaver:
-            log("follow_screensaver: stopping deskflow on screen lock")
+            lg.info("follow_screensaver: stopping deskflow on screen lock")
             self.stop()
 
     def on_unlock_screen(self):
         self.deskflow.unlock_remote()
         if self.follow_screensaver:
-            log("follow_screensaver: restarting deskflow on screen unlock")
+            lg.info("follow_screensaver: restarting deskflow on screen unlock")
             self.start()
 
     def restart_daemon(self, *args, **kwargs):
-        log("restarting because of screen unlock")
+        lg.info("restarting because of screen unlock")
         self.delay_handler(None, 1)
 
     def delay_handler(self, widget, timeout):
-        log(f"delay_handler({timeout})")
+        lg.info(f"delay_handler({timeout})")
         self.stop()
         self.stop_delay_timer()
         self.delay_id = GLib.timeout_add_seconds(timeout, self.delayed_start)
 
     def delayed_start(self):
-        log("delayed_start")
+        lg.info("delayed_start")
         self.stop_delay_timer()
         self.start()
         return GLib.SOURCE_REMOVE
@@ -415,18 +428,19 @@ class DeskflowApplet(Gtk.Application):
         self.deskflow.settings.follow_screensaver = self.follow_screensaver
 
     def set_mode(self, *args, **kwargs):
+        lg.info("DeskflowApplet::set_mode")
         restart = self.deskflow.running()
         if mode == 1:
             if not self.deskflow.server_mode:
                 self.stop()
-                log("Server Mode")
+                lg.info("Server Mode")
                 self.deskflow = DeskFlow(True)
                 if restart:
                     self.start()
         else:
             if self.deskflow.server_mode:
                 self.stop()
-                log("Client mode!")
+                lg.info("Client mode!")
                 self.deskflow = DeskFlow(False)
                 if restart:
                     self.start()
@@ -440,23 +454,23 @@ class DeskflowApplet(Gtk.Application):
         self.indicator.set_icon_full(*choice)
 
     def start(self):
-        # log("TaskBarIcon::start")
+        lg.info("DeskflowApplet::start")
         if not self.deskflow.running():
             self.deskflow.start()
         self.set_icon(self.idle_icon())
 
     def stop(self):
-        # log("TaskBarIcon::stop")
+        lg.info("DeskflowApplet::stop")
         self.set_icon(self.inhibited_icon())
         if self.deskflow.running():
             self.deskflow.stop()
 
     def on_arm_timer(self, event, timeout, item):
-        # log('Turn off for {} seconds'.format(timeout))
+        lg.info('Turn off for {} seconds'.format(timeout))
         self.stop()
 
     def updateIcon(self):
-        # log('Timeout')
+        lg.debug("DeskflowApplet::updateIcon")
         if self.deskflow.running(self.deskflow.current_icon):
             if self.deskflow.has_connection():
                 self.set_icon(self.active_icon())
@@ -464,15 +478,15 @@ class DeskflowApplet(Gtk.Application):
                 self.set_icon(self.idle_icon())
 
     def service_start_handler(self, *args, **kwargs):
-        # log('Turn On')
+        lg.info('Turn On')
         self.start()
 
     def service_stop_handler(self, *args, **kwargs):
-        # log('Turn Off')
+        lg.info('Turn Off')
         self.stop()
 
     def service_toggle_handler(self, *args, **kwargs):
-        # log('Toggle on-off')
+        lg.info('Toggle on-off')
         if self.deskflow.running():
             self.stop()
         else:
@@ -488,7 +502,7 @@ class DeskflowApplet(Gtk.Application):
             self.delay_id = None
 
     def status_timer(self):
-        # log('Timeout')
+        lg.debug('Timer alert')
         if self.follow_screensaver:
             if self.saver.is_locked():
                 if self.deskflow.running():
