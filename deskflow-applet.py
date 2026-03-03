@@ -47,11 +47,11 @@ class ScreensaverStatus():
         self.unlock_handler = None
         self.lock_handler = None
         self.bus.add_signal_receiver(self._active_changed,
-                                     dbus_interface='org.kde.screensaver',
+                                     dbus_interface='org.freedesktop.ScreenSaver',
                                      signal_name='ActiveChanged',
-                                     bus_name='org.kde.screensaver')
+                                     bus_name='org.freedesktop.ScreenSaver')
 
-        self._is_active = self.bus.call_blocking('org.kde.screensaver',
+        self._is_active = self.bus.call_blocking('org.freedesktop.ScreenSaver',
                                       '/org/freedesktop/ScreenSaver',
                                       'org.freedesktop.ScreenSaver',
                                       'GetActive', '', [])
@@ -242,7 +242,7 @@ class DeskFlow:
 def appdir():
     return os.path.dirname(os.path.realpath(__file__))
 
-class InputLeapApplication(Gtk.Application):
+class DeskflowApplet(Gtk.Application):
     IDLE_TIMEOUT = 10 # seconds
 
     def __init__(self):
@@ -348,9 +348,13 @@ class InputLeapApplication(Gtk.Application):
         self.deskflow.stop()
 
     def handle_sleep_signal(self, *args, **kwargs):
-        print(f"Received signal: {args}, {kwargs}")
+        log(f"Received signal: {args}, {kwargs}")
         if len(args) > 0 and args[0]:
-            self.delay_handler(None, 15)
+            if self.follow_screensaver:
+                log("follow_screensaver: stopping deskflow on sleep")
+                self.stop()
+            else:
+                self.delay_handler(None, 15)
 
     def on_lock_screen(self):
         if self.follow_screensaver:
@@ -506,7 +510,7 @@ def gtk_quit(*args, **kwargs):
 def main():
     DBusGMainLoop(set_as_default=True)
     signal.signal(signal.SIGINT, gtk_quit)
-    app = InputLeapApplication()
+    app = DeskflowApplet()
     Gtk.main()
 
 if __name__ == '__main__':
