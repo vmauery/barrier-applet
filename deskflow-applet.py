@@ -314,6 +314,9 @@ class DeskflowApplet(Gtk.Application):
         self.menu_delay_60m = Gtk.MenuItem(label='1 Hour')
         self.menu_delay_90m = Gtk.MenuItem(label='1.5 Hours')
         self.menu_delay_120m = Gtk.MenuItem(label='2 Hours')
+        self.menu_delay_240m = Gtk.MenuItem(label='4 Hours')
+        self.menu_delay_360m = Gtk.MenuItem(label='6 Hours')
+        self.menu_delay_480m = Gtk.MenuItem(label='8 Hours')
         self.menu_service_start= Gtk.MenuItem(label='Start')
         self.menu_service_stop = Gtk.MenuItem(label='Stop')
         self.menu_service_toggle = Gtk.MenuItem(label='Toggle')
@@ -327,6 +330,9 @@ class DeskflowApplet(Gtk.Application):
         self.menu_delay_60m.connect('activate', self.delay_handler, 60 * 60)
         self.menu_delay_90m.connect('activate', self.delay_handler, 90 * 60)
         self.menu_delay_120m.connect('activate', self.delay_handler, 120 * 60)
+        self.menu_delay_240m.connect('activate', self.delay_handler, 240 * 60)
+        self.menu_delay_360m.connect('activate', self.delay_handler, 360 * 60)
+        self.menu_delay_480m.connect('activate', self.delay_handler, 480 * 60)
         self.menu_service_start.connect('activate', self.service_start_handler)
         self.menu_service_stop.connect('activate', self.service_stop_handler)
         self.menu_service_toggle.connect('activate', self.service_toggle_handler)
@@ -346,6 +352,9 @@ class DeskflowApplet(Gtk.Application):
         self.menu.append(self.menu_delay_60m)
         self.menu.append(self.menu_delay_90m)
         self.menu.append(self.menu_delay_120m)
+        self.menu.append(self.menu_delay_240m)
+        self.menu.append(self.menu_delay_360m)
+        self.menu.append(self.menu_delay_480m)
         self.menu.append(Gtk.SeparatorMenuItem())
         self.menu.append(self.menu_service_start)
         self.menu.append(self.menu_service_stop)
@@ -375,10 +384,13 @@ class DeskflowApplet(Gtk.Application):
             self.stop()
 
     def on_unlock_screen(self):
-        self.deskflow.unlock_remote()
-        if self.follow_screensaver:
-            lg.info("follow_screensaver: restarting deskflow on screen unlock")
-            self.start()
+        if self.delay_id is None:
+            self.deskflow.unlock_remote()
+            if self.follow_screensaver:
+                lg.info("follow_screensaver: restarting deskflow on screen unlock")
+                self.start()
+        else:
+            lg.info("Continue delay after screen unlock")
 
     def restart_daemon(self, *args, **kwargs):
         lg.info("restarting because of screen unlock")
@@ -388,6 +400,9 @@ class DeskflowApplet(Gtk.Application):
         lg.info(f"delay_handler({timeout})")
         self.stop()
         self.stop_delay_timer()
+        self.current_icon = self.deskflow.INACTIVE
+        self.updateIcon()
+        self.stop()
         self.delay_id = GLib.timeout_add_seconds(timeout, self.delayed_start)
 
     def delayed_start(self):
@@ -502,8 +517,11 @@ class DeskflowApplet(Gtk.Application):
             self.delay_id = None
 
     def status_timer(self):
-        lg.debug('Timer alert')
-        if self.follow_screensaver:
+        lg.debug('Status timer')
+        if self.delay_id is not None:
+            # delay in progress
+            pass
+        elif self.follow_screensaver:
             if self.saver.is_locked():
                 if self.deskflow.running():
                     self.stop()
