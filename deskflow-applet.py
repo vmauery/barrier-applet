@@ -156,11 +156,8 @@ class DeskFlow:
         else:
             self.server_mode = self.settings.mode == "server"
         self.p = None
-        self.log_filter = re.compile(r'(IPC: .*connected)')
-        if self.server_mode:
-            self.log_file = Path.home() / 'var' / 'log' / 'deskflow-server.log'
-        else:
-            self.log_file = Path.home() / 'var' / 'log' / 'deskflow-client.log'
+        self.log_filter = re.compile(r'(client "[^"]*" has connected)')
+        self.log_file = Path.home() / '.var' / 'app' / 'org.deskflow.deskflow' / 'log' / 'deskflow-server.log'
 
     def __del__(self):
         self.stop()
@@ -179,28 +176,38 @@ class DeskFlow:
             self.log_file.parent.mkdir(parents=True, exist_ok=True)
             self.log_file.unlink(missing_ok=True)
             lg.info("launching deskflow ({} mode) ...".format(self.settings.mode))
-            pname = '/usr/bin/deskflow-core'
+            cmdline = []
+            mode = 'client'
+            flatpak = True
+            if self.server_mode:
+                mode = 'server'
+            if flatpak:
+                cmdline = [
+                        '/usr/bin/flatpak', 'run', '--command=deskflow-core',
+                        'org.deskflow.deskflow', mode,
+                        '-s', str(Path.home() / '.var' / 'app' /
+                                  'org.deskflow.deskflow' / 'config' /
+                                  'Deskflow' / 'Deskflow.conf')
+                        ]
+            else:
+                cmdline = [
+                        '/usr/bin/deskflow-core', mode,
+                            '-s', str(Path.home() / '.config' /
+                                      'Deskflow' / 'Deskflow.conf')
+                         ]
             lg.info("checking for other deskflow instances")
-            self.kill_others(pname)
+            self.kill_others('deskflow-core')
             if self.server_mode:
                 lg.info("starting new deskflow-server")
                 self.p = subprocess.Popen(
-                        [
-                            pname, 'server', '-s', str(Path.home() / '.config' /
-                                             'Deskflow' / 'Deskflow.conf'),
-                            '-c', str(Path.home() / '.config' / 'Deskflow' /
-                                      'deskflow-server.conf')
-                         ],
+                        cmdline,
                         stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL)
                 lg.info(f"started new deskflow-server: {self.p.pid}")
             else:
                 lg.info("starting new deskflow-client")
                 self.p = subprocess.Popen(
-                        [
-                            pname, 'client', '-s', str(Path.home() / '.config' /
-                                             'Deskflow' / 'deskflow-client.conf')
-                        ],
+                        cmdline,
                         stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL)
                 lg.info(f"started new deskflow-client: {self.p.pid}")
